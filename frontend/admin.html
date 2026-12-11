@@ -88,6 +88,7 @@
             cursor: pointer;
         }
         
+        /* Token Controls CSS */
         .token-controls {
             display: flex;
             align-items: center;
@@ -312,212 +313,247 @@
     </div>
 
     <script>
+        // QuickBitezzz live Render backend
         const API_BASE = "https://quickbitezzz-backend4.onrender.com";
 
-        async function safeFetchJson(url, options = {}) {
-            try {
-                const res = await fetch(url, options);
-                if (!res.ok) return null;
-                const contentType = res.headers.get("content-type");
-                if (contentType && contentType.includes("application/json")) {
-                    return await res.json();
+        // Centralized request handling: checks HTTP errors and avoids stale cached responses.
+        async function apiRequest(path, options = {}) {
+            const response = await fetch(`${API_BASE}${path}`, {
+                cache: "no-store",
+                ...options,
+                headers: {
+                    ...(options.body ? { "Content-Type": "application/json" } : {}),
+                    ...(options.headers || {})
                 }
-                return null;
-            } catch (err) {
-                return null;
+            });
+
+            const text = await response.text();
+            let data = {};
+            if (text) {
+                try { data = JSON.parse(text); }
+                catch { throw new Error(`Backend returned an invalid response (${response.status}).`); }
             }
+            if (!response.ok) {
+                throw new Error(data.message || data.error || `Request failed (${response.status} ${response.statusText}).`);
+            }
+            return data;
+        }
+
+        function showError(action, error) {
+            console.error(`${action}:`, error);
+            alert(`${action} failed: ${error.message || error}. Please check the backend connection.`);
         }
 
         async function fetchSeats() {
-            const data = await safeFetchJson(`${API_BASE}/seats`);
-            if (data) {
-                document.getElementById("seatDisplay").innerText = `🪑 Available Seats: ${data.available_seats} / ${data.total_seats}`;
-                if (!document.getElementById("availSeatInput").value) {
+            try {
+                const data = await apiRequest("/seats");
+                document.getElementById("seatDisplay").innerText =
+                    `🪑 Available Seats: ${data.available_seats} / ${data.total_seats}`;
+                if (document.activeElement.id !== "availSeatInput") {
                     document.getElementById("availSeatInput").value = data.available_seats;
                 }
-                if (!document.getElementById("totalSeatInput").value) {
+                if (document.activeElement.id !== "totalSeatInput") {
                     document.getElementById("totalSeatInput").value = data.total_seats;
                 }
+            } catch (error) {
+                console.error("Error fetching seats:", error);
+                document.getElementById("seatDisplay").innerText = "🪑 Seats: Unable to load";
             }
         }
 
         async function updateSeats() {
-            const availSeats = document.getElementById("availSeatInput").value;
-            const totalSeats = document.getElementById("totalSeatInput").value;
-            
-            const res = await safeFetchJson(`${API_BASE}/seats`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ 
-                    available_seats: parseInt(availSeats),
-                    total_seats: parseInt(totalSeats)
-                })
-            });
-            if (res) {
+            const availSeats = Number(document.getElementById("availSeatInput").value);
+            const totalSeats = Number(document.getElementById("totalSeatInput").value);
+            if (!Number.isInteger(availSeats) || !Number.isInteger(totalSeats) || availSeats < 0 || totalSeats < 0 || availSeats > totalSeats) {
+                alert("Enter valid seat numbers. Available seats cannot exceed total seats.");
+                return;
+            }
+            try {
+                await apiRequest("/seats", {
+                    method: "POST",
+                    body: JSON.stringify({ available_seats: availSeats, total_seats: totalSeats })
+                });
+                await fetchSeats();
                 alert("Seats updated successfully!");
-                fetchSeats();
+            } catch (error) {
+                showError("Updating seats", error);
             }
         }
 
+        // Token Functions
         async function fetchToken() {
-            const data = await safeFetchJson(`${API_BASE}/current-token`);
-            if (data) {
-                const currentToken = data.current_token;
+            try {
+                const data = await apiRequest("/current-token");
+                const currentToken = Number(data.current_token);
+                if (!Number.isFinite(currentToken)) throw new Error("Backend returned an invalid token number.");
                 document.getElementById("tokenDisplay").innerText = `🎫 Now Serving Token: #${currentToken}`;
-                if (!document.getElementById("currentTokenInput").value) {
+                if (document.activeElement.id !== "currentTokenInput") {
                     document.getElementById("currentTokenInput").value = currentToken;
                 }
+            } catch (error) {
+                console.error("Error fetching token:", error);
+                document.getElementById("tokenDisplay").innerText = "🎫 Now Serving Token: Unable to load";
             }
         }
 
         async function updateToken() {
-            const tokenVal = parseInt(document.getElementById("currentTokenInput").value);
-            if (isNaN(tokenVal)) return alert("Please enter a valid token number");
-
-            let res = await safeFetchJson(`${API_BASE}/set-token`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ token: tokenVal })
-            });
-
-            if (!res) {
-                res = await safeFetchJson(`${API_BASE}/admin/set-token`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ token: tokenVal })
-                });
+            const tokenVal = Number(document.getElementById("currentTokenInput").value);
+            if (!Number.isInteger(tokenVal) || tokenVal < 0) {
+                alert("Please enter a valid non-negative token number.");
+                return;
             }
-
-            if (res) {
+            try {
+                await apiRequest("/admin/update-token", {
+                    method: "POST",
+                    body: JSON.stringify({ current_token: tokenVal })
+                });
+                await fetchToken();
                 alert("Token updated successfully!");
-                fetchToken();
+            } catch (error) {
+                showError("Updating token", error);
             }
         }
 
         async function incrementToken() {
-            let res = await safeFetchJson(`${API_BASE}/next-token`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' }
-            });
-
-            if (!res) {
-                res = await safeFetchJson(`${API_BASE}/admin/next-token`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' }
-                });
+            // This uses the existing Flask endpoint; it does NOT call /admin/next-token.
+            let currentToken = Number(document.getElementById("currentTokenInput").value);
+            if (!Number.isInteger(currentToken)) {
+                const match = document.getElementById("tokenDisplay").innerText.match(/#(\d+)/);
+                currentToken = match ? Number(match[1]) : NaN;
             }
-            fetchToken();
+            if (!Number.isInteger(currentToken)) {
+                alert("Current token is not loaded yet. Please try again.");
+                return;
+            }
+            document.getElementById("currentTokenInput").value = currentToken + 1;
+            await updateToken();
         }
 
         async function fetchOrders() {
-            // Tries /orders first, then /admin/orders as fallback
-            let orders = await safeFetchJson(`${API_BASE}/orders`);
-            if (!orders) {
-                orders = await safeFetchJson(`${API_BASE}/admin/orders`);
-            }
+            try {
+                const orders = await apiRequest("/admin/orders");
+                const tableBody = document.getElementById("ordersTable");
+                tableBody.innerHTML = "";
+                let currentlyPreparing = null;
 
-            const tableBody = document.getElementById("ordersTable");
-
-            if (!orders || !Array.isArray(orders) || orders.length === 0) {
-                tableBody.innerHTML = `<tr><td colspan="9" class="no-orders">No active orders</td></tr>`;
-                document.getElementById("nowPreparingToken").innerText = "None";
-                return;
-            }
-
-            tableBody.innerHTML = "";
-            let currentlyPreparing = null;
-
-            orders.forEach(order => {
-                let statusStr = order.status || "Preparing Your Order";
-                if (statusStr === "Preparing Your Order") {
-                    currentlyPreparing = order;
+                if (!Array.isArray(orders) || orders.length === 0) {
+                    tableBody.innerHTML = '<tr><td colspan="9" class="no-orders">No active orders</td></tr>';
+                    document.getElementById("nowPreparingToken").innerText = "None";
+                    return;
                 }
 
-                const row = document.createElement("tr");
+                orders.forEach(order => {
+                    const statusStr = order.status || "Preparing Your Order";
+                    if (statusStr === "Preparing Your Order" && !currentlyPreparing) currentlyPreparing = order;
+                    const row = document.createElement("tr");
+                    let itemsSummary = "N/A";
+                    if (Array.isArray(order.items)) {
+                        itemsSummary = order.items.map(item => `${item.name || "Item"} x ${item.quantity ?? 1}`).join(", ");
+                    } else if (typeof order.items === "string") {
+                        itemsSummary = order.items;
+                    }
+                    const studentInfo = `${order.student_name || "N/A"} (${order.roll_no || "N/A"})`;
+                    const statusClass = statusStr.toLowerCase().includes("ready") ? "status-done" : "status-preparing";
 
-                let rawItems = order.items || order.item;
-                let itemsSummary = "N/A";
-                if (Array.isArray(rawItems)) {
-                    itemsSummary = rawItems.map(i => `${i.name} x ${i.quantity}`).join(", ");
-                } else if (typeof rawItems === 'string') {
-                    itemsSummary = rawItems;
-                }
+                    // Build cells with textContent to avoid interpreting order data as HTML.
+                    const values = [
+                        `#${order.order_id ?? "N/A"}`,
+                        `Token #${order.token_number ?? "N/A"}`,
+                        studentInfo,
+                        itemsSummary,
+                        `₹${order.total_amount ?? 0}`,
+                        order.payment_method || "UPI",
+                        order.payment_status || "Paid",
+                        statusStr
+                    ];
+                    values.forEach((value, index) => {
+                        const cell = document.createElement("td");
+                        if (index === 1) {
+                            const badge = document.createElement("span");
+                            badge.className = "token-badge";
+                            badge.textContent = value;
+                            cell.appendChild(badge);
+                        } else if (index === 6) {
+                            const badge = document.createElement("span");
+                            badge.className = "paid-tag";
+                            badge.textContent = value;
+                            cell.appendChild(badge);
+                        } else if (index === 7) {
+                            const badge = document.createElement("span");
+                            badge.className = `status-tag ${statusClass}`;
+                            badge.textContent = value;
+                            cell.appendChild(badge);
+                        } else {
+                            cell.textContent = value;
+                        }
+                        row.appendChild(cell);
+                    });
 
-                let studentInfo = `${order.student_name || 'N/A'}<br><small style="color:#666;">(${order.roll_no || 'N/A'})</small>`;
-                let statusClass = statusStr.toLowerCase().includes("ready") ? "status-done" : "status-preparing";
+                    const actions = document.createElement("td");
+                    const preparingButton = document.createElement("button");
+                    preparingButton.className = "btn-status btn-preparing";
+                    preparingButton.textContent = "Preparing";
+                    preparingButton.addEventListener("click", () => updateOrderStatus(order.order_id, "Preparing Your Order"));
+                    const readyButton = document.createElement("button");
+                    readyButton.className = "btn-status btn-ready";
+                    readyButton.textContent = "Ready";
+                    readyButton.addEventListener("click", () => updateOrderStatus(order.order_id, "Your Order is Ready"));
+                    const deleteButton = document.createElement("button");
+                    deleteButton.className = "btn-delete";
+                    deleteButton.textContent = "❌";
+                    deleteButton.setAttribute("aria-label", `Delete order ${order.order_id}`);
+                    deleteButton.addEventListener("click", () => deleteOrder(order.order_id));
+                    actions.append(preparingButton, readyButton, deleteButton);
+                    row.appendChild(actions);
+                    tableBody.appendChild(row);
+                });
 
-                row.innerHTML = `
-                    <td><strong>#${order.order_id ?? 'N/A'}</strong></td>
-                    <td><span class="token-badge">Token #${order.token_number ?? 'N/A'}</span></td>
-                    <td>${studentInfo}</td>
-                    <td>${itemsSummary}</td>
-                    <td><strong>₹${order.total_amount ?? 0}</strong></td>
-                    <td>${order.payment_method || 'UPI'}</td>
-                    <td><span class="paid-tag">${order.payment_status || 'Paid'}</span></td>
-                    <td><span class="status-tag ${statusClass}">${statusStr}</span></td>
-                    <td>
-                        <button class="btn-status btn-preparing" onclick="updateOrderStatus('${order.order_id}', 'Preparing Your Order')">Preparing</button>
-                        <button class="btn-status btn-ready" onclick="updateOrderStatus('${order.order_id}', 'Your Order is Ready')">Ready</button>
-                        <button class="btn-delete" onclick="deleteOrder('${order.order_id}')">❌</button>
-                    </td>
-                `;
-                tableBody.appendChild(row);
-            });
-
-            if (currentlyPreparing) {
-                document.getElementById("nowPreparingToken").innerText = `Order #${currentlyPreparing.order_id} (Token #${currentlyPreparing.token_number})`;
-            } else {
-                document.getElementById("nowPreparingToken").innerText = "None";
+                document.getElementById("nowPreparingToken").innerText = currentlyPreparing
+                    ? `Order #${currentlyPreparing.order_id} (Token #${currentlyPreparing.token_number})`
+                    : "None";
+            } catch (error) {
+                console.error("Error fetching orders:", error);
+                document.getElementById("ordersTable").innerHTML =
+                    '<tr><td colspan="9" class="no-orders">Unable to load orders. Check backend connection.</td></tr>';
             }
         }
 
         async function updateOrderStatus(orderId, newStatus) {
-            let res = await safeFetchJson(`${API_BASE}/update-status/${orderId}`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ status: newStatus })
-            });
-
-            if (!res) {
-                res = await safeFetchJson(`${API_BASE}/admin/update-status/${orderId}`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+            try {
+                const data = await apiRequest(`/admin/update-status/${encodeURIComponent(orderId)}`, {
+                    method: "POST",
                     body: JSON.stringify({ status: newStatus })
                 });
-            }
-
-            if (res) {
-                fetchOrders();
+                if (data.success) {
+                    await fetchOrders();
+                } else {
+                    throw new Error(data.message || "The order status was not updated.");
+                }
+            } catch (error) {
+                showError("Updating order status", error);
             }
         }
 
         async function deleteOrder(orderId) {
             if (!confirm(`Are you sure you want to clear Order #${orderId}?`)) return;
-
-            let res = await safeFetchJson(`${API_BASE}/delete-order/${orderId}`, {
-                method: "DELETE",
-                headers: { "Content-Type": "application/json" }
-            });
-
-            if (!res) {
-                res = await safeFetchJson(`${API_BASE}/admin/delete-order/${orderId}`, {
-                    method: "DELETE",
-                    headers: { "Content-Type": "application/json" }
+            try {
+                const data = await apiRequest(`/admin/delete-order/${encodeURIComponent(orderId)}`, {
+                    method: "POST"
                 });
-            }
-
-            if (res) {
-                fetchOrders();
-                fetchSeats();
-            } else {
-                alert("Failed to delete order.");
+                if (data.success) {
+                    await Promise.all([fetchOrders(), fetchSeats()]);
+                } else {
+                    throw new Error(data.message || "Order not found.");
+                }
+            } catch (error) {
+                showError("Deleting order", error);
             }
         }
 
+        // Initial load and automatic refresh (existing 3-second refresh retained).
         fetchSeats();
         fetchToken();
         fetchOrders();
-
         setInterval(fetchSeats, 3000);
         setInterval(fetchToken, 3000);
         setInterval(fetchOrders, 3000);
